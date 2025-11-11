@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Mittagsmanager Online</title>
+<style>
+body { font-family: Arial, max-width: 900px; margin: 30px auto; line-height: 1.6; }
+h2,h3 { color:#333; }
+input[type=text]{width:100%;padding:6px;margin-bottom:5px;}
+button{padding:6px 10px;border-radius:5px;color:white;border:none;margin-right:6px;cursor:pointer;}
+.kuk3{background:#4CAF50;}
+.kuk4{background:#2196F3;}
+.spar{background:#f44336;}
+button:disabled{opacity:0.5;cursor:not-allowed;}
+table{width:100%;border-collapse:collapse;margin-top:10px;}
+td,th{border:1px solid #ddd;padding:6px;text-align:center;}
+th{background:#eee;}
+.voted {font-weight:bold;}
+</style>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+</head>
+<body>
+
+<h2>🍽 Mittagsmanager Online</h2>
+
+<p>Gib die heutigen Gerichte ein:</p>
+
+<h3>KUK 3</h3>
+<div id="kuk3-inputs">
+<input type="text" placeholder="KUK3 Gericht 1">
+<input type="text" placeholder="KUK3 Gericht 2">
+<input type="text" placeholder="KUK3 Gericht 3">
+<input type="text" placeholder="KUK3 Gericht 4">
+</div>
+
+<h3>KUK 4</h3>
+<div id="kuk4-inputs">
+<input type="text" placeholder="KUK4 Gericht 1">
+<input type="text" placeholder="KUK4 Gericht 2">
+</div>
+
+<button id="save">Gerichte speichern & Abstimmen</button>
+
+<div id="menu-display" style="margin-top:20px;"></div>
+<div id="vote-section" style="margin-top:20px;"></div>
+
+<h3>📊 Aktueller Stand</h3>
+<table>
+<thead><tr><th>Name</th><th>Wahl</th></tr></thead>
+<tbody id="result-table"></tbody>
+</table>
+
+<script>
+// --- Firebase Konfiguration ---
+const firebaseConfig = {
+  apiKey: "AIzaSyDaqwzZ6BLmGxbREV7EYkjvSptWMlIv3lU",
+  authDomain: "mittagessen-43d14.firebaseapp.com",
+  projectId: "mittagessen-43d14",
+  storageBucket: "mittagessen-43d14.firebasestorage.app",
+  messagingSenderId: "185364966465",
+  appId: "1:185364966465:web:176b8ac900628d612aaac0"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// --- Kollegen ---
+const kollegen = ["Philipp","Bernd","Marion","Caro","Eva","Susi"];
+
+// --- aktuelles Datum ---
+function getTodayString(){
+  const d = new Date();
+  return d.getFullYear() + "-" + (d.getMonth()+1).toString().padStart(2,'0') + "-" + d.getDate().toString().padStart(2,'0');
+}
+
+// --- Tägliches Zurücksetzen ---
+db.ref('date').once('value').then(snapshot=>{
+  const lastDate = snapshot.val();
+  const today = getTodayString();
+  if(lastDate !== today){
+    db.ref('menus').remove();
+    db.ref('votes').remove();
+    db.ref('date').set(today);
+  }
+});
+
+// --- Gerichte speichern ---
+document.getElementById("save").addEventListener("click", ()=>{
+  const kuk3 = [...document.querySelectorAll("#kuk3-inputs input")].map(i=>i.value).filter(v=>v);
+  const kuk4 = [...document.querySelectorAll("#kuk4-inputs input")].map(i=>i.value).filter(v=>v);
+  if(kuk3.length===0 && kuk4.length===0){alert("Bitte mindestens ein Gericht eingeben!"); return;}
+  db.ref('menus').set({ kuk3, kuk4 });
+});
+
+// --- Gerichte anzeigen & Abstimmung erstellen ---
+function displayMenu(menu, votes){
+  let html = "<h3>Gerichte heute:</h3>";
+  if(menu.kuk3) html += "<h4>KUK 3</h4><ul>" + menu.kuk3.map(g=>`<li>${g}</li>`).join("") + "</ul>";
+  if(menu.kuk4) html += "<h4>KUK 4</h4><ul>" + menu.kuk4.map(g=>`<li>${g}</li>`).join("") + "</ul>";
+  document.getElementById("menu-display").innerHTML = html;
+
+  const voteDiv = document.getElementById("vote-section");
+  voteDiv.innerHTML = kollegen.map(name=>{
+    const votedOption = votes[name];
+    return `<p><b>${name}:</b>
+      <button class="kuk3" ${votedOption ? 'disabled' : ''} onclick="vote('${name}','KUK 3')">KUK 3</button>
+      <button class="kuk4" ${votedOption ? 'disabled' : ''} onclick="vote('${name}','KUK 4')">KUK 4</button>
+      <button class="spar" ${votedOption ? 'disabled' : ''} onclick="vote('${name}','Spar')">Spar</button>
+      ${votedOption ? `<span class="voted">✅ ${votedOption}</span>` : ''}
+    </p>`;
+  }).join("");
+}
+
+// --- Listener für Menüs und Votes ---
+db.ref('menus').on('value', menuSnap=>{
+  const menu = menuSnap.val();
+  db.ref('votes').once('value').then(voteSnap=>{
+    const votes = voteSnap.val() || {};
+    if(menu) displayMenu(menu, votes);
+  });
+});
+
+// --- Abstimmung speichern ---
+function vote(name, option){
+  db.ref('votes/'+name).set(option);
+}
+
+// --- Live Ergebnis ---
+const resultTable = document.getElementById("result-table");
+db.ref('votes').on('value', snapshot => {
+  const votes = snapshot.val() || {};
+  resultTable.innerHTML = kollegen.map(n=>`<tr><td>${n}</td><td>${votes[n]||'—'}</td></tr>`).join("");
+
+  // Menü Buttons aktualisieren
+  db.ref('menus').once('value').then(menuSnap=>{
+    const menu = menuSnap.val();
+    if(menu) displayMenu(menu, votes);
+  });
+});
+</script>
+</body>
+</html>
